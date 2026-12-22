@@ -52,6 +52,9 @@ jobs:
       - name: Test live signing without directory discovery
         run: python3 scripts/test-live-signing-directory-scan.py
 
+      - name: Test complete phone Blessing review and CLI compatibility
+        run: python3 scripts/test-phone-blessing-review.py
+
       - name: Test Launcher Bundle runner
         run: scripts/test-launcher-bundle-runner.sh
 

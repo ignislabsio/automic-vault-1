@@ -6,6 +6,23 @@ recognized operation; you decide requests that need Approval.
 
 ## Access Levels
 
+### Phone-first Blessing review (IGN-1996)
+
+The phone-first implementation initiates a complete Blessing review on the
+enrolled iPhone when iPhone Approval is enabled. It does not require a Mac
+window or an unlocked console. `av bless --phone --endorse-launcher PATH`
+requires that route and fails closed if unavailable; it never falls back to a
+Mac-screen review. Review the complete proposed script, prior reviewed script
+when available, declared authority and exact Launcher Endorsements on the phone.
+Oversized reviews fail rather than omit script contents. Caller cancellation or
+changes to the reviewed script or persisted Blessing invalidate the request.
+
+This is a source change, not a configuration option in the installed 5.0.0
+release. That release requires the Mac Bless button before it creates the phone
+request. A running relay alone cannot initiate that review. See
+[ADR 0085](adr/0085-phone-first-blessing-review.md) for the release verification
+boundary. A signed Launcher never pre-authorizes a new Blessing.
+
 Each gate offers the Access Levels that describe its operations:
 
 1. **Approval Required:** Automic Vault asks for Approval on every Secret Use or

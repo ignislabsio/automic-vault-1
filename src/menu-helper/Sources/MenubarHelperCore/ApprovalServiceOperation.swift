@@ -79,6 +79,7 @@ public enum ApprovalServiceOperation: String, CaseIterable, Sendable {
     case saveAvailableWhileLocked = "save-available-while-locked"
     case saveIfAbsentOrEqual = "save-if-absent"
     case bless
+    case blessPhone = "bless-phone"
     case delete
     case openWindow = "open-window"
     case gcloudSave = "gcloud-save"
