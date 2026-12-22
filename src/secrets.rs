@@ -158,9 +158,9 @@ pub(crate) fn store_secret_if_absent_or_equal(account: &str, value: &str) -> Res
     }
 }
 
-pub(crate) fn bless_script(path: &str, endorse_launcher: bool) -> Result<bool, String> {
+pub(crate) fn bless_script(path: &str, endorse_launcher: bool, phone_only: bool) -> Result<bool, String> {
     xpc_request(
-        "bless",
+        if phone_only { "bless-phone" } else { "bless" },
         Some((b"path\0", path)),
         None,
         // Compatibility wire key. The domain term is Launcher Endorsement.

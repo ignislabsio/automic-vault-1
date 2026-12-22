@@ -424,6 +424,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     completion(.failed("Automic Vault is updating"))
                     return
                 }
+                if PhoneApprovalCoordinator.shared.isEnabled {
+                    // Retain an isolated review model through the response, without opening a Mac window.
+                    let model = DashboardModel()
+                    let observer = UUID()
+                    model.reviewBlessing(request) { [model] outcome in
+                        request.cancellation?.stopObserving(id: observer)
+                        withExtendedLifetime(model) { completion(outcome) }
+                    }
+                    guard request.cancellation?.observe(id: observer, { model.cancelPendingBlessing() }) != false else {
+                        model.cancelPendingBlessing()
+                        return
+                    }
+                    model.approvePendingBlessing(phoneOnly: true)
+                    return
+                }
+                guard !request.requiresPhoneReview else {
+                    completion(.failed("iPhone Approval must be enabled for phone-only Blessing review"))
+                    return
+                }
                 self.showMainWindow(secretGateID: nil)
                 guard let controller = self.mainWindow?.contentViewController
                     as? AutomicVaultMainWindowController
@@ -4594,8 +4613,12 @@ private final class ApprovalServer: @unchecked Sendable {
                 caller: mutationCaller,
                 ifAbsentOrEqual: true
             )
-        case .bless where isTrustedAvCaller(path: callerPath, signing: signing):
-            handleBless(message, on: peer, identity: identity)
+        case .bless, .blessPhone:
+            guard isTrustedAvCaller(path: callerPath, signing: signing) else {
+                reply(peer, to: message, ok: false, error: "Blessing Gate Client is not trusted")
+                return
+            }
+            handleBless(message, on: peer, identity: identity, cancellation: cancellation, phoneOnly: op == .blessPhone)
         case .delete where isTrustedAvCaller(path: callerPath, signing: signing):
             handleDelete(message, on: peer, cancellation: cancellation, caller: mutationCaller)
         case .save where isTrustedGhCaller(path: callerPath, signing: signing):
@@ -7273,7 +7296,9 @@ private final class ApprovalServer: @unchecked Sendable {
     private func handleBless(
         _ message: xpc_object_t,
         on peer: xpc_connection_t,
-        identity: AVProcessIdentity
+        identity: AVProcessIdentity,
+        cancellation: ApprovalCancellation,
+        phoneOnly: Bool
     ) {
         guard let pathPointer = xpc_dictionary_get_string(message, "path") else {
             reply(peer, to: message, ok: false, error: "invalid bless request")
@@ -7332,10 +7357,12 @@ private final class ApprovalServer: @unchecked Sendable {
                     bundleIdentifier: $0.identifier,
                     requirement: $0.designatedRequirement
                 )
-            }
+            },
+            requiresPhoneReview: phoneOnly,
+            cancellation: cancellation
         )
         DispatchQueue.main.async {
-            guard self.canRequestHumanApproval() else {
+            guard !cancellation.isCanceled, self.canRequestHumanApproval() else {
                 self.reply(peer, to: message, ok: false, error: "user approval is unavailable")
                 return
             }

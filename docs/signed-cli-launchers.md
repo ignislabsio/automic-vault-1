@@ -1,5 +1,13 @@
 # Signed CLI Launchers
 
+A Launcher Endorsement permits use of an exact already approved Blessing; it
+does not pre-authorize creating or changing one. For locked-Mac operation, the
+phone-first Blessing implementation requires an enrolled iPhone and supports
+`av bless --phone --endorse-launcher PATH`. It sends the complete review to the
+phone without opening a Mac window, and refuses a Mac-only fallback. This route
+requires the IGN-1996 release; installed 5.0.0 cannot initiate it. See
+[phone-first review](authorization.md#phone-first-blessing-review-ign-1996).
+
 Automic Vault can bind approval policy to either a signed app bundle or a
 Developer ID-signed standalone executable. It validates the live code signature
 and stores the launcher's designated requirement, which identifies both the

@@ -94,19 +94,25 @@ struct BlessedScriptReviewRequest: Sendable {
     let scriptData: Data
     let launcher: BlessedScriptLauncher?
     let previousContents: Data?
+    let requiresPhoneReview: Bool
+    let cancellation: ApprovalCancellation?
 
     init(
         path: String,
         declaration: BlessedScriptDeclaration,
         scriptData: Data,
         launcher: BlessedScriptLauncher?,
-        previousContents: Data? = nil
+        previousContents: Data? = nil,
+        requiresPhoneReview: Bool = false,
+        cancellation: ApprovalCancellation? = nil
     ) {
         self.path = path
         self.declaration = declaration
         self.scriptData = scriptData
         self.launcher = launcher
         self.previousContents = previousContents
+        self.requiresPhoneReview = requiresPhoneReview
+        self.cancellation = cancellation
     }
 }
 
@@ -847,7 +853,9 @@ final class DashboardModel: ObservableObject {
             declaration: request.declaration,
             scriptData: request.scriptData,
             launcher: request.launcher,
-            previousContents: request.previousContents ?? previous?.verifiedReviewedContents
+            previousContents: request.previousContents ?? previous?.verifiedReviewedContents,
+            requiresPhoneReview: request.requiresPhoneReview,
+            cancellation: request.cancellation
         )
         pendingBlessingLaunchers = launcherEndorsementsForReblessing(
             previouslyEndorsed: previous?.launchers ?? [],
@@ -856,7 +864,7 @@ final class DashboardModel: ObservableObject {
         blessingCompletion = completion
     }
 
-    func approvePendingBlessing() {
+    func approvePendingBlessing(phoneOnly: Bool = false) {
         guard let request = pendingBlessing, !authorityApproval.isPending("blessing") else { return }
         let declaration = request.declaration
         let script = BlessedScript(
@@ -872,22 +880,47 @@ final class DashboardModel: ObservableObject {
             launchers: pendingBlessingLaunchers,
             reviewedContents: request.scriptData
         )
-        approveAuthorityChange(
-            action: "blessing",
-            "Bless \(URL(fileURLWithPath: script.path).lastPathComponent)",
-            detail: [
-                "Path: \(script.path)",
-                "Checksum: \(script.checksum)",
-                "Target: \(script.target)",
-                "Secret Names: \(script.keys.joined(separator: ", "))",
-                "Access: \(blessedScriptAccessSummary(script))",
-                "Launchers: \(script.launchers.map(\.bundleIdentifier).joined(separator: ", "))",
-            ].joined(separator: "\n")
-        ) { [weak self] in
+        let previous = loadBlessedScripts().first { $0.path == request.path }
+        let detail: String
+        do {
+            if phoneOnly || PhoneApprovalCoordinator.shared.isEnabled {
+                detail = try blessedScriptPhoneReviewDetail(path: request.path, declaration: declaration,
+                    contents: request.scriptData, previousContents: request.previousContents,
+                    launchers: script.launchers)
+            } else {
+                detail = ["Path: \(script.path)", "Checksum: \(script.checksum)",
+                    "Target: \(script.target)", "Secret Names: \(script.keys.joined(separator: ", "))",
+                    "Access: \(blessedScriptAccessSummary(script))",
+                    "Launchers: \(script.launchers.map(\.bundleIdentifier).joined(separator: ", "))"].joined(separator: "\n")
+            }
+        } catch {
+            finishPendingBlessing(.failed("Complete script review cannot fit the phone transport; no Blessing was saved"))
+            return
+        }
+        let authorize: @MainActor (String, String, @escaping (Bool) -> Void) -> UUID? = { title, detail, reply in
+            if phoneOnly {
+                guard PhoneApprovalCoordinator.shared.isEnabled else { reply(false); return nil }
+                return PhoneApprovalCoordinator.shared.approveAuthorityChange(title: title, detail: detail, completion: reply)
+            }
+            return requestAuthorityChangeApproval(title: title, detail: detail, completion: reply)
+        }
+        authorityApproval.request("blessing", title: "Bless \(URL(fileURLWithPath: script.path).lastPathComponent)", detail: detail, authorize: authorize) { [weak self] approved in
             guard let self else { return }
+            guard approved else { self.finishPendingBlessing(.denied); return }
+            guard request.cancellation?.isCanceled != true,
+                  !phoneOnly || PhoneApprovalCoordinator.shared.isEnabled,
+                  self.pendingBlessing?.declaration == declaration,
+                  self.pendingBlessingLaunchers == script.launchers,
+                  loadBlessedScripts().first(where: { $0.path == request.path }) == previous,
+                  (try? readBlessedScript(path: request.path)) == request.scriptData
+            else {
+                self.finishPendingBlessing(.failed("Blessing request was canceled or changed during review"))
+                return
+            }
             let status = saveBlessedScript(script)
             guard status == errSecSuccess else {
                 self.errorMessage = String(localized: "Could not bless script: \(String(status))")
+                self.finishPendingBlessing(.failed("Could not save the reviewed Blessing"))
                 return
             }
             self.finishPendingBlessing(.approved)

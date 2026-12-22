@@ -1,7 +1,7 @@
 use std::ffi::OsString;
 use std::io::Write;
 
-const USAGE: &str = "usage: av bless [--endorse-launcher] PATH";
+const USAGE: &str = "usage: av bless [--phone] [--endorse-launcher] PATH";
 
 pub(crate) fn run(args: Vec<OsString>, stderr: &mut dyn Write) -> i32 {
     finish(run_inner(args), stderr)
@@ -23,7 +23,7 @@ fn finish(result: Result<bool, String>, stderr: &mut dyn Write) -> i32 {
 }
 
 fn run_inner(args: Vec<OsString>) -> Result<bool, String> {
-    let (path, endorse_launcher) = parse_args(&args)?;
+    let (path, endorse_launcher, phone_only) = parse_args(&args)?;
     let path = std::fs::canonicalize(path)
         .map_err(|err| format!("failed to resolve {}: {err}", path.to_string_lossy()))?;
     if !path.is_file() {
@@ -32,16 +32,25 @@ fn run_inner(args: Vec<OsString>) -> Result<bool, String> {
     let path = path
         .to_str()
         .ok_or_else(|| "script path must be valid UTF-8".to_string())?;
-    crate::secrets::bless_script(path, endorse_launcher)
+    crate::secrets::bless_script(path, endorse_launcher, phone_only)
 }
 
-fn parse_args(args: &[OsString]) -> Result<(&OsString, bool), String> {
-    let (path, endorse_launcher) = match args {
-        [path] if !path.to_string_lossy().starts_with('-') => (path, false),
-        [flag, path] if flag == "--endorse-launcher" || flag == "--endorse-caller" => (path, true),
-        _ => return Err(USAGE.into()),
-    };
-    Ok((path, endorse_launcher))
+fn parse_args(args: &[OsString]) -> Result<(&OsString, bool, bool), String> {
+    let (path, flags) = args.split_last().ok_or(USAGE)?;
+    if path.to_string_lossy().starts_with('-') {
+        return Err(USAGE.into());
+    }
+    let (mut endorse, mut phone) = (false, false);
+    for flag in flags {
+        if (flag == "--endorse-launcher" || flag == "--endorse-caller") && !endorse {
+            endorse = true;
+        } else if flag == "--phone" && !phone {
+            phone = true;
+        } else {
+            return Err(USAGE.into());
+        }
+    }
+    Ok((path, endorse, phone))
 }
 
 #[cfg(test)]
@@ -55,15 +64,22 @@ mod tests {
         assert_eq!(parse_args(&["--unknown".into()]).unwrap_err(), USAGE);
 
         let args = ["script".into()];
-        assert_eq!(parse_args(&args).unwrap(), (&args[0], false));
+        assert_eq!(parse_args(&args).unwrap(), (&args[0], false, false));
         let args = ["--endorse-launcher".into(), "script".into()];
-        assert_eq!(parse_args(&args).unwrap(), (&args[1], true));
+        assert_eq!(parse_args(&args).unwrap(), (&args[1], true, false));
+        let args = [
+            "--phone".into(),
+            "--endorse-launcher".into(),
+            "script".into(),
+        ];
+        assert_eq!(parse_args(&args).unwrap(), (&args[2], true, true));
+        assert!(parse_args(&["--phone".into(), "--phone".into(), "script".into()]).is_err());
     }
 
     #[test]
     fn bless_accepts_legacy_caller_endorsement_flag() {
         let args = ["--endorse-caller".into(), "script".into()];
-        assert_eq!(parse_args(&args).unwrap(), (&args[1], true));
+        assert_eq!(parse_args(&args).unwrap(), (&args[1], true, false));
     }
 
     #[test]
